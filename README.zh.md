@@ -237,6 +237,12 @@ HTTP 接口为 `POST /plugins/clawbot/mcp/codex/report` 和
 MCP 客户端只接受本机回环地址，并拒绝重定向。包里不会附带登录信息、真实对话快照、个人偏好、项目清单或本地文件索引。
 协议说明：[Codex App Server 官方文档](https://learn.chatgpt.com/docs/app-server)。
 
+## 第二个我 fork（本仓库新增）
+
+这个 fork 加了一层最高优先级的「第二个我」提示词：从本地仓库实时读 `AGENTS.md` 和
+`记忆/目录.md`，冲突时以它为准；上游的微信规则留作通道手册。默认关闭，配置
+`secondMeRoot` 即开。详见 [SECOND-ME.md](SECOND-ME.md)。
+
 ## 贡献者
 
 - [@MistyHuang03](https://github.com/MistyHuang03)：Codex 联动（[#1](https://github.com/Alphainfix/wechat-clawbot/pull/1)）

@@ -160,6 +160,23 @@ export interface ClawbotConfig {
   workspaceInstructions: boolean;
 
   /**
+   * 「第二个我」 fork: path to the owner's local second-me repository (the
+   * folder containing AGENTS.md and 记忆/). Empty = upstream behaviour (the
+   * original generic WeChat prompt). When set, the repository is read live on
+   * every prompt assembly and rendered as the highest-priority prompt section
+   * (see src/second-me.ts); the plugin's own memory.md is not injected and
+   * remember_user_info is not registered, since 记忆/ is the one memory.
+   * Cold: edit cordis.patch.yml, then restart DSH.
+   */
+  secondMeRoot: string;
+  /** Files under secondMeRoot read into the highest-priority section. Default: AGENTS.md. */
+  secondMeFiles: string[];
+  /** Memory index under secondMeRoot rendered below the files. Default: 记忆/目录.md; "" disables it. */
+  secondMeMemoryIndex: string;
+  /** Safety cap for the rendered second-me section (characters). Default 120000. */
+  secondMeMaxChars: number;
+
+  /**
    * Transcribe a voice message on this machine when WeChat sends it without
    * its transcript (see `src/voice.ts`). WeChat usually sends the text along
    * and nothing here runs. When it does not, the audio is turned into text by
@@ -391,6 +408,10 @@ export const DEFAULT_CONFIG: ClawbotConfig = {
   autoMemory: true,
   idleCompaction: true,
   workspaceInstructions: true,
+  secondMeRoot: "",
+  secondMeFiles: ["AGENTS.md"],
+  secondMeMemoryIndex: "记忆/目录.md",
+  secondMeMaxChars: 120_000,
   voiceTranscribe: true,
   voiceLanguage: "zh-CN",
   mcpBridge: true,
@@ -447,6 +468,7 @@ function normalizeVoiceLanguage(value: unknown): string {
 
 export function normalizeConfig(raw?: Partial<ClawbotConfig> | Record<string, unknown>): ClawbotConfig {
   const r = (raw ?? {}) as Record<string, unknown>;
+  const secondMeRoot = typeof r.secondMeRoot === "string" ? r.secondMeRoot.trim() : DEFAULT_CONFIG.secondMeRoot;
   return {
     autoStart: typeof r.autoStart === "boolean" ? r.autoStart : DEFAULT_CONFIG.autoStart,
     allowFrom: asStringArray(r.allowFrom),
@@ -457,7 +479,11 @@ export function normalizeConfig(raw?: Partial<ClawbotConfig> | Record<string, un
     // Resolve once, here: the value is used as `meta.cwd` when the session is
     // created and as the base for relative tool paths, so a relative path would
     // otherwise be read against whatever directory the host happens to have.
-    cwd: typeof r.cwd === "string" && r.cwd.trim() ? path.resolve(r.cwd.trim()) : undefined,
+    // In second-me mode the repository is the working directory unless the
+    // owner configured another one.
+    cwd: typeof r.cwd === "string" && r.cwd.trim()
+      ? path.resolve(r.cwd.trim())
+      : secondMeRoot !== "" ? path.resolve(secondMeRoot) : undefined,
     forwardQuestions:
       typeof r.forwardQuestions === "boolean"
         ? r.forwardQuestions
@@ -508,6 +534,15 @@ export function normalizeConfig(raw?: Partial<ClawbotConfig> | Record<string, un
         : undefined,
     workspaceInstructions:
       typeof r.workspaceInstructions === "boolean" ? r.workspaceInstructions : DEFAULT_CONFIG.workspaceInstructions,
+    secondMeRoot,
+    secondMeFiles: Array.isArray(r.secondMeFiles)
+      ? asStringArray(r.secondMeFiles)
+      : DEFAULT_CONFIG.secondMeFiles,
+    secondMeMemoryIndex:
+      typeof r.secondMeMemoryIndex === "string"
+        ? r.secondMeMemoryIndex.trim()
+        : DEFAULT_CONFIG.secondMeMemoryIndex,
+    secondMeMaxChars: boundedInt(r.secondMeMaxChars, 1000, 500_000, DEFAULT_CONFIG.secondMeMaxChars),
     voiceTranscribe:
       typeof r.voiceTranscribe === "boolean" ? r.voiceTranscribe : DEFAULT_CONFIG.voiceTranscribe,
     voiceLanguage: normalizeVoiceLanguage(r.voiceLanguage),
@@ -628,6 +663,18 @@ export const BaseConfig = Schema.object({
       + "关掉则微信会话里不再自动塞这些文件——DSH 每次文件改动都会重发整份,"
       + "bot 只在某个项目里干过一次活,那份文件也会一直跟着涨。网页会话和子代理不受影响。",
     ),
+  secondMeRoot: Schema.string()
+    .default("")
+    .description("第二个我仓库的路径(含 AGENTS.md 和 记忆/)。留空 = 原版通用微信提示词;填了 = 实时读该仓库,把 第二个我 当最高优先级(冲突时以它为准)。改后要重启 DSH"),
+  secondMeFiles: Schema.array(Schema.string())
+    .default(["AGENTS.md"])
+    .description("secondMeRoot 下要放进提示词的文件;默认 AGENTS.md"),
+  secondMeMemoryIndex: Schema.string()
+    .default("记忆/目录.md")
+    .description("secondMeRoot 下的记忆索引(默认 记忆/目录.md;设空字符串不注入)。第二个我模式下不再注入 memory.md"),
+  secondMeMaxChars: Schema.number()
+    .default(120000)
+    .description("第二个我提示词的安全上限(字符),超过就截断并告警;默认 120000"),
   voiceTranscribe: Schema.boolean()
     .default(true)
     .description(

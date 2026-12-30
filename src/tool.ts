@@ -24,6 +24,7 @@ import { getMimeFromFilename } from "./ilink/media/mime.js";
 import { stripEmoji, stripWechatCodes } from "./emoji.js";
 
 import { appendMemoryEntry, oneOffReminderReason } from "./memory.js";
+import { isSecondMeEnabled } from "./second-me.js";
 import { isSendWindowClosed, type KeepWhy } from "./backlog.js";
 import { withOrigin, withSentLabel } from "./delivery-tap.js";
 import { petHub, registerDesktopTextTool, type PetHub } from "./pet-hub.js";
@@ -293,7 +294,9 @@ function registerLookAtImageTool(agentCtx: Context, deps: SendFileToolDeps): voi
 /** Register the tool into one agent's scoped world (call from setup). */
 export function registerSendFileTool(agentCtx: Context, deps: SendFileToolDeps): void {
   registerLookAtImageTool(agentCtx, deps);
-  registerMemoryTool(agentCtx);
+  // second-me mode keeps 记忆/ as the one memory: the upstream memory.md tool
+  // would write to a file nobody reads in that mode.
+  if (!isSecondMeEnabled(deps.config)) registerMemoryTool(agentCtx);
   registerSendTextTool(agentCtx, deps);
   // The reply tool for messages typed on this computer (the 微信 Bot page, a desktop pet), beside its
   // WeChat twin (same agent, same tracked registration). Built in: 「桌宠连接」 does not change it.

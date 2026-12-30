@@ -38,6 +38,7 @@ import { registerCodexPeerTools, type CodexPeer } from "./codex-peer.js";
 import { registerCalendarTools, type CalendarHelper, type OwnerAnswer } from "./mac-calendar.js";
 import { registerAlarmTools, type AlarmService } from "./mac-alarms.js";
 import { registerClockReadingFilter, registerLateScheduleNotes } from "./time-context.js";
+import { isSecondMeEnabled } from "./second-me.js";
 import { setApprovalPolicy } from "@deepseek-ai/dsh-user-approval";
 // `@deepseek-ai/dsh-agent-presets` (and its `ctx.agentPresets` type
 // augmentation) is gone in DSH 0.1.7; the service keeps its name
@@ -3630,6 +3631,8 @@ export class WechatBridge {
         if (this.config.autoMemory) {
           void Promise.resolve().then(async () => {
             try {
+              // 第二个我 mode: 记忆/ is the one memory; don't also judge and write memory.md.
+              if (isSecondMeEnabled(this.config)) return;
               if (turnTexts.length > 0) await captureTurnMemory(turnTexts, this.memoryJudge());
             } catch (err) {
               logger.warn(`memory-auto: capture failed: ${String(err)}`);

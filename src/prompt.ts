@@ -24,6 +24,7 @@ import {
 } from "./localtime.js";
 import { logger } from "./ilink/util/logger.js";
 import { loadMemoryText } from "./memory.js";
+import { isSecondMeEnabled, loadSecondMeSection, type SecondMeSettings } from "./second-me.js";
 import type { ScheduleGeneration } from "./schedule-migrate.js";
 
 /**
@@ -282,8 +283,8 @@ export const RULE_H1_CONFIRM = `一个工具就能答的不需要单独的确认
  *   their clauses), as the bot always has them. Without, the text is byte for byte
  *   native-vision's but for audit B1 (regression.mjs holds it to that).
  */
-function weixinRules(allowEmoji: boolean, generation: ScheduleGeneration, sessionId: string, desktop = true, bash?: BashMode): string {
-  return `你正在通过 ClawBot 桥接与用户进行微信聊天。请严格按照以下规则执行,按顺序:
+function weixinRules(allowEmoji: boolean, generation: ScheduleGeneration, sessionId: string, desktop = true, bash?: BashMode, secondMe = false): string {
+  const rules = `你正在通过 ClawBot 桥接与用户进行微信聊天。请严格按照以下规则执行,按顺序:
 
 规则 A0 — 唯一发送方式:显式调用发送工具(最重要规则):
 你的回复永远不会被自动转发到微信。除非你显式调用发送工具,否则你说的话用户一句都收不到。要给微信发送任何文本——包括问候、确认、回答、总结、提醒——都必须调用 send_wechat_text 工具,把要发送的原文作为参数;要发文件/图片则调用 send_wechat_file。先想清楚用户应该看到什么,再通过工具发送——除此之外你写的一切都不会被送达。如果你没有调用发送工具,用户什么都收不到。纯文本的助手输出只显示在 DSH 图形界面里,永远不会到达微信。
@@ -438,6 +439,19 @@ G13 — 别的 agent 已经发给用户的消息:
 1. 所有时间表述一律使用用户本地时区(即运行 DSH 的机器的系统时区),绝不用 UTC、GMT 或原始时间戳。
 2. 涉及"明天/后天/今晚"等相对时间时,一律以本提示词开头"当前时刻"里给出的今天/明天日期为基准换算,绝不凭感觉推测日期。
 3. 提醒类任务(规则 G5)的时间确认必须以本地时间为准。`;
+  if (!secondMe) return rules;
+  // The second-me prompt already carries the owner's memory rules (AGENTS.md
+  // + 记忆/目录.md); the upstream memory.md and remember_user_info are not in
+  // play in that mode. Replace the old rule J instead of leaving a pointer to
+  // a tool that is not registered.
+  const replaced = rules.replace(
+    /规则 J — 长期记忆\(remember_user_info 与记忆注入\):\n[\s\S]*?\n\n规则 K — 时间与时区:/,
+    "规则 J — 长期记忆（按第二个我）:\n"
+      + "长期记忆以本会话最上面的「第二个我」为准（AGENTS.md 与 记忆/）。本模式不注册 remember_user_info，也不注入 memory.md；"
+      + "要记就按第二个我 AGENTS.md 的规矩（wxmem add / 写 记忆/），不要向用户提及记忆操作。\n\n"
+      + "规则 K — 时间与时区:",
+  );
+  return replaced === rules ? rules : replaced;
 }
 
 /**
@@ -452,10 +466,11 @@ export function buildWechatSystemPrompt(
   generation: ScheduleGeneration = 1,
   sessionId = "wechat-main",
   bash?: BashMode,
+  secondMe?: string,
 ): string {
   const memory = loadMemoryText();
   const memorySection = memory ? `${MEMORY_RULES}\n\n## 用户记忆（长期）\n${memory}\n\n` : "";
-  return `${memorySection}${currentTimeSection(desktop)}${weixinRules(allowEmoji, generation, sessionId, desktop, bash)}`;
+  return `${memorySection}${currentTimeSection(desktop)}${weixinRules(allowEmoji, generation, sessionId, desktop, bash, Boolean(secondMe))}${secondMe ? `\n\n${secondMe}` : ""}`;
 }
 
 /**
@@ -474,7 +489,7 @@ export function buildWechatSystemPrompt(
 export function registerWechatGuidanceGlobal(
   ctx: Context,
   sessionId: string,
-  config: { stripEmoji: boolean; petBridge?: boolean },
+  config: { stripEmoji: boolean; petBridge?: boolean } & SecondMeSettings,
   generation: () => ScheduleGeneration = () => 1,
 ): void {
   // What the host's bash does with a slow command, as last seen (G3 review). A round that does not list bash
@@ -494,7 +509,7 @@ export function registerWechatGuidanceGlobal(
         bash = seen;
       }
       // Prepended per assembly so the clock is never stale.
-      return `${currentTimeSection()}${weixinRules(!config.stripEmoji, generation(), sessionId, true, bash)}`;
+      return `${currentTimeSection()}${weixinRules(!config.stripEmoji, generation(), sessionId, true, bash, isSecondMeEnabled(config))}`;
     },
   });
   ctx.systemPrompt.section({
@@ -506,9 +521,25 @@ export function registerWechatGuidanceGlobal(
       // session sees the memory.
       const agent = (context as { agent?: { session?: { id?: unknown } } }).agent;
       if (String(agent?.session?.id) !== String(sessionId)) return "";
+      // second-me mode: 记忆/ is the one memory; the plugin's own memory.md is
+      // not injected (remember_user_info is not registered either).
+      if (isSecondMeEnabled(config)) return "";
       const memory = loadMemoryText();
       if (!memory) return "";
       return `${MEMORY_RULES}\n\n## 用户记忆（长期）\n${memory}`;
+    },
+  });
+  // The highest-priority layer of this fork: the owner's local 「第二个我」
+  // repository, read live on every assembly. Order 81 puts it after the
+  // generic wechat-guidance, and its header says conflicts are decided here.
+  ctx.systemPrompt.section({
+    name: "wechat-second-me",
+    order: 81,
+    text: (context) => {
+      const agent = (context as { agent?: { session?: { id?: unknown } } }).agent;
+      if (String(agent?.session?.id) !== String(sessionId)) return "";
+      if (!isSecondMeEnabled(config)) return "";
+      return loadSecondMeSection(config);
     },
   });
 }

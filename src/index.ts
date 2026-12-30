@@ -24,6 +24,7 @@ import { runMonitor } from "./monitor.js";
 import { PendingRegistry } from "./pending.js";
 import { lockStateDir, watchAccountStore, type StateWatcher } from "./state.js";
 import { registerWechatGuidanceGlobal } from "./prompt.js";
+import { isSecondMeEnabled } from "./second-me.js";
 import { registerModelsRoute } from "./models-route.js";
 import { registerMcpRoutes } from "./mcp-route.js";
 import { registerOwnerNotifyTool } from "./owner-notify.js";
@@ -740,9 +741,14 @@ export function apply(ctx: Context, rawConfig?: Partial<ClawbotConfig>): () => P
 
   // Optionally keep AGENTS.md / CLAUDE.md out of the WeChat session (config
   // workspaceInstructions; read per step, so the switch is live).
+  // In second-me mode the repo's AGENTS.md is delivered by the second-me
+  // section at a stable place in the prompt; DSH's automatic file projector
+  // would add a second copy (and re-add it on every file change), so the
+  // automatic path is off for this session in that mode.
   registerWorkspaceInstructionsFilter(
     ctx,
-    (agentId) => config.workspaceInstructions === false && (bridge?.isWechatSession(agentId) ?? false),
+    (agentId) => (config.workspaceInstructions === false && (bridge?.isWechatSession(agentId) ?? false))
+      || (isSecondMeEnabled(config) && (bridge?.isWechatSession(agentId) ?? false)),
   );
 
   // Optional ask_user_question / plan-review forwarding.
